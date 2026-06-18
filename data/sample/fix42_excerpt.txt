@@ -1,0 +1,581 @@
+FIX Protocol 4.2 Specification — Selected Excerpts
+====================================================
+Source: FIX Protocol Limited (fixprotocol.org)
+Version: FIX 4.2
+Purpose: Sample corpus for RAG demo and integration tests
+
+
+=======================================================
+SECTION 2 — SESSION LAYER
+=======================================================
+
+2.1 Overview
+
+The FIX session protocol defines rules for establishing, maintaining, and terminating a FIX
+communication session between two counterparties (Initiator and Acceptor). Each session is
+identified by the combination of BeginString, SenderCompID, and TargetCompID.
+
+2.2 Session Establishment
+
+Session establishment follows this sequence:
+1. The Initiator opens a TCP connection to the Acceptor.
+2. The Initiator sends a Logon (MsgType=A) message containing:
+   - HeartBtInt (108): agreed heartbeat interval in seconds
+   - EncryptMethod (98): encryption method (0=None)
+   - ResetSeqNumFlag (141): set to Y to reset sequence numbers
+3. The Acceptor validates the Logon and replies with its own Logon (MsgType=A).
+4. Both parties begin exchanging application messages and Heartbeat (MsgType=0) messages.
+
+2.3 Heartbeat and Test Request
+
+If no message is received within HeartBtInt seconds, the counterparty sends a TestRequest (MsgType=1)
+with a TestReqID (112). The receiving party must respond with a Heartbeat (MsgType=0) echoing
+the same TestReqID. If no Heartbeat is received, the session may be terminated.
+
+2.4 Sequence Number Management
+
+Every FIX message carries a MsgSeqNum (34) that increments by 1 for each sent message.
+If a sequence gap is detected, a ResendRequest (MsgType=2) is sent referencing the missing range.
+The counterparty re-transmits those messages with PossDupFlag (43)=Y.
+
+2.5 Session Termination
+
+To terminate a session cleanly, either party sends a Logout (MsgType=5). After receiving Logout,
+the counterparty acknowledges with its own Logout and the TCP connection is closed.
+
+2.6 Reject
+
+The Reject (MsgType=3) message is used at the session level to indicate a message could not be
+processed. It contains:
+- RefSeqNum (45): MsgSeqNum of the rejected message
+- RefTagID (371): the tag that caused the rejection
+- RefMsgType (372): MsgType of the rejected message
+- SessionRejectReason (373): numeric reason code
+- Text (58): human-readable description
+
+
+=======================================================
+SECTION 3 — STANDARD HEADER AND TRAILER
+=======================================================
+
+3.1 Standard Header
+
+Every FIX message begins with the Standard Header:
+
+Tag 8 (BeginString) [STRING] — Identifies the beginning of a new message and the FIX version.
+  Format: FIX.M.N (e.g., FIX.4.2). Always the first field.
+
+Tag 9 (BodyLength) [LENGTH] — Message body length in bytes. Calculated as the number of characters
+  between the BodyLength field delimiter and the CheckSum field delimiter.
+
+Tag 35 (MsgType) [STRING] — Defines message type. Examples: D=NewOrderSingle, 8=ExecutionReport,
+  A=Logon, 5=Logout, 0=Heartbeat, 1=TestRequest, 2=ResendRequest, 3=Reject, 4=SequenceReset.
+
+Tag 49 (SenderCompID) [STRING] — Assigned value used to identify the firm sending the message.
+  Typically the broker or exchange identifier. Required in all messages.
+
+Tag 56 (TargetCompID) [STRING] — Assigned value used to identify the firm targeted to receive
+  the message. Required in all messages.
+
+Tag 34 (MsgSeqNum) [SEQNUM] — Integer message sequence number. Increments by 1 for each sent
+  message. Reset to 1 on session reset.
+
+Tag 52 (SendingTime) [UTCTIMESTAMP] — Time of message transmission (UTC). Format: YYYYMMDD-HH:MM:SS.
+  Required in all messages.
+
+Tag 43 (PossDupFlag) [BOOLEAN] — Indicates if a message is being retransmitted (Y/N).
+  Set to Y on all retransmitted messages in response to ResendRequest.
+
+Tag 97 (PossResend) [BOOLEAN] — Indicates if a message is being sent as a possible resend (Y/N).
+
+Tag 115 (OnBehalfOfCompID) [STRING] — Identifies the firm on whose behalf a message is being sent.
+  Used in give-up or omnibus account scenarios.
+
+Tag 128 (DeliverToCompID) [STRING] — Identifies the firm to whom the message should be forwarded.
+
+3.2 Standard Trailer
+
+Tag 10 (CheckSum) [STRING] — Three-character, checksum decimal value. Always the last field.
+
+
+=======================================================
+SECTION 4 — APPLICATION MESSAGES
+=======================================================
+
+4.1 New Order - Single
+
+NewOrderSingle (D):
+Purpose: Submitted by the buy-side to electronically submit a new order.
+
+Required fields:
+- 11 (ClOrdID) [STRING] — Unique identifier for order as assigned by the buy-side.
+- 21 (HandlInst) [CHAR] — Instructions for order handling: 1=AutomatedExecutionNoIntervention,
+  2=AutomatedExecutionInterventionOK, 3=ManualOrder.
+- 55 (Symbol) [STRING] — Ticker symbol of the instrument.
+- 54 (Side) [CHAR] — Side of the order: 1=Buy, 2=Sell, 3=BuyMinus, 4=SellPlus, 5=SellShort, 6=SellShortExempt.
+- 60 (TransactTime) [UTCTIMESTAMP] — Time of order creation in UTC.
+- 40 (OrdType) [CHAR] — Order type: 1=Market, 2=Limit, 3=Stop, 4=StopLimit, 5=MarketOnClose,
+  6=WithOrWithout, 7=LimitOrBetter, B=LimitWithOrWithout, C=OnBasis, D=OnClose, E=LimitOnClose,
+  G=ForexMarket, H=PreviouslyQuoted, I=PreviouslyIndicated, J=ForexLimit, K=ForexSwap,
+  L=ForexPreviouslyQuoted, M=Funari, P=Pegged.
+
+Optional fields (selected):
+- 1 (Account) [STRING] — Account mnemonic for the order.
+- 38 (OrderQty) [QTY] — Quantity ordered.
+- 44 (Price) [PRICE] — Price per share (required for limit orders).
+- 99 (StopPx) [PRICE] — Stop price (required for stop orders).
+- 59 (TimeInForce) [CHAR] — 0=Day, 1=GTC, 2=OPG, 3=IOC, 4=FOK, 5=GTX, 6=GTD.
+- 100 (ExDestination) [EXCHANGE] — Execution destination (e.g., NYSE, NASDAQ).
+- 207 (SecurityExchange) [EXCHANGE] — Exchange where security is listed.
+- 15 (Currency) [CURRENCY] — Currency of the order (ISO 4217 code, e.g., USD).
+
+
+4.2 Execution Report
+
+ExecutionReport (8):
+Purpose: Confirms execution or status update for an order.
+
+Required fields:
+- 37 (OrderID) [STRING] — Unique identifier for the order as assigned by the broker/exchange.
+- 11 (ClOrdID) [STRING] — Original client order ID.
+- 17 (ExecID) [STRING] — Unique execution ID.
+- 20 (ExecTransType) [CHAR] — 0=New, 1=Cancel, 2=Correct, 3=Status.
+- 150 (ExecType) [CHAR] — Describes the specific execution type: 0=New, 1=PartialFill, 2=Fill,
+  3=DoneForDay, 4=Canceled, 5=Replaced, 6=PendingCancel, 7=Stopped, 8=Rejected, 9=Suspended,
+  A=PendingNew, B=Calculated, C=Expired, D=Restated, E=PendingReplace.
+- 39 (OrdStatus) [CHAR] — Current status of the order: 0=New, 1=PartiallyFilled, 2=Filled,
+  3=DoneForDay, 4=Canceled, 5=Replaced, 6=PendingCancel, 7=Stopped, 8=Rejected, 9=Suspended,
+  A=PendingNew, B=Calculated, C=Expired, D=Accepted For Bidding, E=PendingReplace.
+- 54 (Side) [CHAR] — Side of the order.
+- 55 (Symbol) [STRING] — Instrument symbol.
+- 151 (LeavesQty) [QTY] — Remaining quantity open for further execution.
+- 14 (CumQty) [QTY] — Total quantity filled.
+- 6 (AvgPx) [PRICE] — Average fill price.
+
+Optional fields (selected):
+- 31 (LastPx) [PRICE] — Price of the last fill.
+- 32 (LastShares) [QTY] — Quantity of last fill.
+- 58 (Text) [STRING] — Free-form text message.
+- 103 (OrdRejReason) [INT] — Reason for rejection: 0=BrokerOption, 1=UnknownSymbol, 2=ExchangeClosed,
+  3=OrderExceedsLimit, 4=TooLateToEnter, 5=UnknownOrder, 6=DuplicateOrder, 7=DuplicateOfVerbally,
+  8=StaleOrder.
+
+
+4.3 Order Cancel Request
+
+OrderCancelRequest (F):
+Purpose: Submitted to cancel an existing open order.
+
+Required fields:
+- 11 (ClOrdID) [STRING] — Unique ID for this cancel request.
+- 41 (OrigClOrdID) [STRING] — ClOrdID of the order to cancel.
+- 55 (Symbol) [STRING] — Must match the original order's Symbol.
+- 54 (Side) [CHAR] — Must match the original order's Side.
+- 60 (TransactTime) [UTCTIMESTAMP] — Time the cancel request was generated.
+
+Optional:
+- 38 (OrderQty) [QTY] — Quantity to cancel (if partial cancel).
+- 37 (OrderID) [STRING] — Broker's OrderID for the order to cancel.
+
+
+4.4 Order Cancel/Replace Request (Order Modification)
+
+OrderCancelReplaceRequest (G):
+Purpose: Modify an existing order (price, quantity, or other parameters).
+
+Required fields (same as OrderCancelRequest plus modification fields):
+- 11 (ClOrdID) [STRING] — Unique ID for this modification request.
+- 41 (OrigClOrdID) [STRING] — ClOrdID of the order to modify.
+- 55 (Symbol) [STRING] — Instrument symbol.
+- 54 (Side) [CHAR] — Side (must match original).
+- 60 (TransactTime) [UTCTIMESTAMP] — Time of modification request.
+- 40 (OrdType) [CHAR] — New order type.
+- 38 (OrderQty) [QTY] — New order quantity.
+- 44 (Price) [PRICE] — New limit price (for limit orders).
+
+
+4.5 Order Cancel Reject
+
+OrderCancelReject (9):
+Purpose: Response to OrderCancelRequest or OrderCancelReplaceRequest that cannot be processed.
+
+Required fields:
+- 37 (OrderID) [STRING] — OrderID of the order to cancel.
+- 11 (ClOrdID) [STRING] — ClOrdID of the cancel/replace request.
+- 41 (OrigClOrdID) [STRING] — OrigClOrdID from the cancel request.
+- 39 (OrdStatus) [CHAR] — Current status of the order.
+- 434 (CxlRejResponseTo) [CHAR] — 1=OrderCancelRequest, 2=OrderCancelReplaceRequest.
+
+Optional:
+- 58 (Text) [STRING] — Reason for the rejection.
+- 102 (CxlRejReason) [INT] — 0=TooLateToCancel, 1=UnknownOrder, 2=BrokerOption, 3=PendingCancelOrReplace.
+
+
+4.6 Market Data
+
+MarketDataRequest (V):
+Purpose: Subscribe to or request market data.
+
+Required fields:
+- 262 (MDReqID) [STRING] — Unique ID for the market data request.
+- 263 (SubscriptionRequestType) [CHAR] — 0=Snapshot, 1=SnapshotAndUpdates, 2=DisablePreviousSnapshot.
+- 264 (MarketDepth) [INT] — Depth of the market data (0=Full Book).
+- 267 (NoMDEntryTypes) [NUMINGROUP] — Number of MDEntryType groups.
+- 269 (MDEntryType) [CHAR] — 0=Bid, 1=Offer, 2=Trade, 3=IndexValue, 4=OpeningPrice, 5=ClosingPrice.
+- 146 (NoRelatedSym) [NUMINGROUP] — Number of symbols.
+- 55 (Symbol) [STRING] — Instrument symbol (per group).
+
+
+=======================================================
+SECTION 5 — SELECTED FIELD DEFINITIONS
+=======================================================
+
+Tag 1 (Account) [STRING] — Account mnemonic as agreed between buy and sell sides.
+
+Tag 6 (AvgPx) [PRICE] — Calculated average price of all fills on an order.
+
+Tag 11 (ClOrdID) [STRING] — Unique identifier for an order as assigned by institution or intermediary.
+
+Tag 14 (CumQty) [QTY] — Total quantity filled.
+
+Tag 15 (Currency) [CURRENCY] — Identifies currency used for price. ISO 4217 3-character code (e.g., USD, EUR, GBP).
+
+Tag 17 (ExecID) [STRING] — Unique identifier of execution message as assigned by broker.
+
+Tag 18 (ExecInst) [MULTIPLEVALUESTRING] — Instructions for order handling. Values:
+  1=StayOnOfferSide, 2=NotHeld, 3=Work, 4=GoAlong, 5=OverTheDay, 6=Held, 7=ParticipateDoNotInitiate,
+  8=StrictScale, 9=TryToScale, A=CallFirst, B=PercentOfVolume, C=DoNotIncrease, D=DoNotReduce,
+  E=AllOrNone, F=Institutions_Only, G=LastPeg, H=MidPricePeg, I=NonNegotiable,
+  J=OpeningPeg, K=MarketPeg, M=PrimaryPeg, N=Suspend, O=CustomerDisplayInstruction,
+  P=Netting, Q=OpenHeldOrder.
+
+Tag 20 (ExecTransType) [CHAR] — Type of execution: 0=New, 1=Cancel, 2=Correct, 3=Status.
+
+Tag 21 (HandlInst) [CHAR] — Instructions for order handling: 1=Automated, 2=Semi-automated, 3=Manual.
+
+Tag 22 (IDSource) [STRING] — Identifies class or source of the SecurityID. Values:
+  1=CUSIP, 2=SEDOL, 3=QUIK, 4=ISIN, 5=RIC, 6=ISO_Currency_Code, 7=ISO_Country_Code, 8=Exchange_Symbol.
+
+Tag 30 (LastMkt) [EXCHANGE] — Market of last execution.
+
+Tag 31 (LastPx) [PRICE] — Price of last fill.
+
+Tag 32 (LastShares) [QTY] — Quantity bought/sold on last fill.
+
+Tag 34 (MsgSeqNum) [SEQNUM] — Message sequence number.
+
+Tag 35 (MsgType) [STRING] — Defines message type. See Section 3.
+
+Tag 36 (NewSeqNo) [SEQNUM] — New sequence number.
+
+Tag 37 (OrderID) [STRING] — Unique identifier for order as assigned by the sell-side.
+
+Tag 38 (OrderQty) [QTY] — Quantity ordered.
+
+Tag 39 (OrdStatus) [CHAR] — Identifies current status of order.
+
+Tag 40 (OrdType) [CHAR] — Order type.
+
+Tag 41 (OrigClOrdID) [STRING] — ClOrdID of the previous order, used to cancel or replace.
+
+Tag 43 (PossDupFlag) [BOOLEAN] — Indicates possible duplicate.
+
+Tag 44 (Price) [PRICE] — Price per unit of quantity for limit orders.
+
+Tag 47 (Rule80A) [CHAR] — Account type: A=AgencyOrder, B=ShortExemptTransaction_TypeB,
+  C=Proprietary, D=Individual, E=IndependentDispositionTransaction,
+  F=ShortExemptTransactionTypeF, H=ShortExemptTransactionTypeH, I=IndividualInvestor,
+  J=Exchange_Member, K=SpotForeignExchange, L=ShortExemptTransaction_TypeL,
+  M=Program_Order_Member, N=AgencyOrderMemberOfExchange, O=ProprietaryTransactionAffiliate,
+  P=PrincipalOrderAffiliate.
+
+Tag 48 (SecurityID) [STRING] — CUSIP, SEDOL, ISIN, or other security identifier.
+
+Tag 49 (SenderCompID) [STRING] — Assigned value used to identify firm sending message.
+  This is a required header field present in every FIX message.
+
+Tag 50 (SenderSubID) [STRING] — Assigned value used to identify specific message originator
+  (desk, trader, etc.) if mentioned in Security Definition.
+
+Tag 52 (SendingTime) [UTCTIMESTAMP] — Time of message transmission in UTC.
+  Format: YYYYMMDD-HH:MM:SS or YYYYMMDD-HH:MM:SS.sss
+
+Tag 54 (Side) [CHAR] — Side of the order: 1=Buy, 2=Sell, 3=BuyMinus, 4=SellPlus,
+  5=SellShort, 6=SellShortExempt, 7=Undisclosed, 8=Cross, 9=CrossShort.
+
+Tag 55 (Symbol) [STRING] — Ticker symbol. Common examples: AAPL, MSFT, IBM.
+
+Tag 56 (TargetCompID) [STRING] — Assigned value used to identify firm targeted to receive message.
+
+Tag 57 (TargetSubID) [STRING] — Assigned value used to identify specific individual or unit
+  intended to receive message.
+
+Tag 58 (Text) [STRING] — Free format text string describing reject or providing additional information.
+
+Tag 59 (TimeInForce) [CHAR] — Order validity: 0=Day, 1=GoodTillCancel, 2=AtTheOpening,
+  3=ImmediateOrCancel, 4=FillOrKill, 5=GoodTillCrossing, 6=GoodTillDate.
+
+Tag 60 (TransactTime) [UTCTIMESTAMP] — Time of execution or order creation in UTC.
+
+Tag 63 (SettlmntTyp) [CHAR] — Settlement type: 0=Regular, 1=Cash, 2=NextDay, 3=TPlus2,
+  4=TPlus3, 5=TPlus4, 6=Future, 7=WhenIssued.
+
+Tag 64 (FutSettDate) [LOCALMKTDATE] — Specific date for settlement.
+
+Tag 65 (SymbolSfx) [STRING] — Additional identifier for the instrument (e.g., class of stock).
+
+Tag 75 (TradeDate) [LOCALMKTDATE] — Indicates date of trade referenced in this message.
+
+Tag 76 (ExecBroker) [STRING] — Broker responsible for execution.
+
+Tag 97 (PossResend) [BOOLEAN] — Indicates if a message may be a resend of a previous message.
+
+Tag 98 (EncryptMethod) [INT] — Encryption method: 0=None/Other, 1=PKCS, 2=DES, 3=PKCS_DES,
+  4=PGP_DES, 5=PGP_DES_MD5, 6=PEM_DES_MD5.
+
+Tag 99 (StopPx) [PRICE] — Price per share for stop orders.
+
+Tag 100 (ExDestination) [EXCHANGE] — Execution destination (NASDAQ, NYSE, etc.).
+
+Tag 102 (CxlRejReason) [INT] — Reason for cancel/replace rejection.
+
+Tag 103 (OrdRejReason) [INT] — Reason for order rejection.
+
+Tag 107 (SecurityDesc) [STRING] — Security description.
+
+Tag 108 (HeartBtInt) [INT] — Heartbeat interval in seconds. Negotiated in Logon.
+
+Tag 109 (ClientID) [STRING] — Unique identifier for a firm's client.
+
+Tag 110 (MinQty) [QTY] — Minimum quantity of an order to be executed.
+
+Tag 111 (MaxFloor) [QTY] — Maximum number of shares within an order to be shown on the exchange floor.
+
+Tag 112 (TestReqID) [STRING] — Identifier included in Test Request message to be returned in
+  resulting Heartbeat message.
+
+Tag 114 (LocateReqd) [BOOLEAN] — Indicates whether the broker is to locate the stock in question
+  for short sell orders.
+
+Tag 115 (OnBehalfOfCompID) [STRING] — Assigned value used to identify the firm on whose behalf
+  a message is being sent.
+
+Tag 116 (OnBehalfOfSubID) [STRING] — Assigned value used to identify the specific individual on
+  whose behalf the message is being sent.
+
+Tag 122 (OrigSendingTime) [UTCTIMESTAMP] — Original time of message transmission when transmitting
+  orders as the result of a resend request.
+
+Tag 126 (ExpireTime) [UTCTIMESTAMP] — Time/date of order expiration.
+
+Tag 128 (DeliverToCompID) [STRING] — Assigned value used to identify the firm to whom the message
+  is being sent.
+
+Tag 130 (IOIQualifier) [CHAR] — Qualifies an IOI (Indication Of Interest).
+
+Tag 131 (QuoteReqID) [STRING] — Unique identifier for a quote request.
+
+Tag 132 (BidPx) [PRICE] — Bid price.
+
+Tag 133 (OfferPx) [PRICE] — Offer price.
+
+Tag 134 (BidSize) [QTY] — Quantity of bid.
+
+Tag 135 (OfferSize) [QTY] — Quantity of offer.
+
+Tag 140 (PrevClosePx) [PRICE] — Previous closing price of security.
+
+Tag 141 (ResetSeqNumFlag) [BOOLEAN] — Indicates that both sides of the FIX session should reset
+  their sequence numbers.
+
+Tag 142 (SenderLocationID) [STRING] — Assigned value used to identify specific message originator's
+  location (e.g., geographic location or the system from which the message originates).
+
+Tag 144 (OnBehalfOfLocationID) [STRING] — Assigned value used to identify the location of the
+  firm on whose behalf a message is being sent.
+
+Tag 145 (DeliverToLocationID) [STRING] — Assigned value used to identify the location of the firm
+  to which the message is being sent.
+
+Tag 146 (NoRelatedSym) [NUMINGROUP] — Specifies the number of repeating symbols specified.
+
+Tag 147 (Subject) [STRING] — Subject of an email message.
+
+Tag 148 (Headline) [STRING] — Business content headline of the email.
+
+Tag 149 (URLLink) [STRING] — A URL (Uniform Resource Locator) link to additional information.
+
+Tag 150 (ExecType) [CHAR] — Describes the specific type of execution report.
+
+Tag 151 (LeavesQty) [QTY] — Quantity open for further execution.
+
+Tag 152 (CashOrderQty) [QTY] — Specifies the approximate order quantity desired in total monetary units.
+
+Tag 153 (AllocAvgPx) [PRICE] — Average price for each AllocAccount.
+
+Tag 154 (AllocNetMoney) [AMT] — Net money for each AllocAccount.
+
+Tag 155 (SettlCurrFxRate) [FLOAT] — Foreign exchange rate used to compute SettlCurrAmt from Currency.
+
+Tag 156 (SettlCurrFxRateCalc) [CHAR] — Specifies whether or not SettlCurrFxRate should be used to
+  multiply or divide the last trade price.
+
+Tag 157 (NumDaysInterest) [INT] — Number of days of interest for a bond trade.
+
+Tag 158 (AccruedInterestRate) [PERCENTAGE] — The amount the buyer compensates the seller for the
+  portion of the next coupon interest payment.
+
+Tag 159 (AccruedInterestAmt) [AMT] — Accrued interest for a fixed-income instrument.
+
+Tag 160 (SettlInstMode) [CHAR] — Settlement instruction mode.
+
+Tag 167 (SecurityType) [STRING] — Indicates type of security. Values include: CS=CommonStock,
+  PS=PreferredStock, FOR=ForeignExchangeContract, OPT=Option, FUT=Future, MLEG=MultiLeg.
+
+Tag 168 (EffectiveTime) [UTCTIMESTAMP] — Time the details within the message take effect.
+
+Tag 169 (StandInstDbType) [INT] — Settlement instructions database type.
+
+Tag 170 (StandInstDbName) [STRING] — Name of the standing instructions database.
+
+Tag 171 (StandInstDbID) [STRING] — Unique ID used to identify the standing instructions database.
+
+Tag 172 (SettlDeliveryType) [INT] — Identifies the type of settlement: 0=Versus_Payment,
+  1=Free, 2=Tri_Party.
+
+Tag 207 (SecurityExchange) [EXCHANGE] — Market used to help identify a security.
+
+Tag 262 (MDReqID) [STRING] — Unique identifier for market data request.
+
+Tag 263 (SubscriptionRequestType) [CHAR] — Subscription request type for market data.
+
+Tag 264 (MarketDepth) [INT] — Depth of the book. 0=Full Book, 1=Top of Book.
+
+Tag 267 (NoMDEntryTypes) [NUMINGROUP] — Number of MDEntryType fields requested.
+
+Tag 268 (NoMDEntries) [NUMINGROUP] — Number of entries in Market Data message.
+
+Tag 269 (MDEntryType) [CHAR] — Type of market data entry: 0=Bid, 1=Offer, 2=Trade.
+
+Tag 270 (MDEntryPx) [PRICE] — Price of the market data entry.
+
+Tag 271 (MDEntrySize) [QTY] — Quantity or volume represented by the market data entry.
+
+Tag 273 (MDEntryTime) [UTCTIMEONLY] — Time of the market data entry.
+
+Tag 274 (TickDirection) [CHAR] — Direction of the tick: 0=PlusTick, 1=ZeroPlusTick,
+  2=MinusTick, 3=ZeroMinusTick.
+
+Tag 279 (MDUpdateAction) [CHAR] — Type of Market Data update: 0=New, 1=Change, 2=Delete.
+
+Tag 371 (RefTagID) [INT] — The tag number of the FIX field being referenced.
+
+Tag 372 (RefMsgType) [STRING] — The MsgType of the FIX message being referenced.
+
+Tag 373 (SessionRejectReason) [INT] — Reason for reject. Values:
+  0=InvalidTagNumber, 1=RequiredTagMissing, 2=TagNotDefinedForMessageType,
+  3=UndefinedTag, 4=TagSpecifiedWithoutValue, 5=ValueOutOfRange,
+  6=IncorrectDataFormatForValue, 7=DecryptionProblem, 8=SignatureProblem,
+  9=CompIDProblem, 10=SendingTimeAccuracyProblem, 11=InvalidMsgType.
+
+Tag 374 (BidRequestTransType) [CHAR] — Bid request transaction type.
+
+Tag 375 (ContraBroker) [STRING] — Contra broker identifier.
+
+Tag 376 (ComplianceID) [STRING] — Compliance identifier for the order or trade.
+
+Tag 377 (SolicitedFlag) [BOOLEAN] — Indicates whether the order was solicited or unsolicited.
+
+Tag 378 (ExecRestatementReason) [INT] — Reason for restatement of ExecutionReport.
+
+Tag 380 (BusinessRejectReason) [INT] — Reason for a Business Message Reject. Values:
+  0=Other, 1=UnknownID, 2=UnknownSecurity, 3=UnsupportedMessageType, 4=ApplicationNotAvailable,
+  5=ConditionallyRequiredFieldMissing.
+
+Tag 381 (GrossTradeAmt) [AMT] — Gross trade amount.
+
+Tag 382 (NoContraBrokers) [NUMINGROUP] — Number of contra brokers.
+
+Tag 383 (MaxMessageSize) [LENGTH] — Maximum message size (in bytes) that can be received.
+
+Tag 384 (NoMsgTypes) [NUMINGROUP] — Number of message types.
+
+Tag 385 (MsgDirection) [CHAR] — Direction of the message: S=Send, R=Receive.
+
+Tag 386 (NoTradingSessions) [NUMINGROUP] — Number of trading sessions.
+
+Tag 387 (TotalVolumeTraded) [QTY] — Total volume (quantity) traded throughout the day.
+
+Tag 388 (DiscretionInst) [CHAR] — Discretion instruction: 0=RelatedToDisplayedPrice,
+  1=RelatedToMarketPrice, 2=RelatedToLastTradePrice, etc.
+
+Tag 389 (DiscretionOffset) [PRICE] — Amount (signed) added to the discretion price.
+
+Tag 390 (BidID) [STRING] — Unique identifier for a bid.
+
+Tag 391 (ClientBidID) [STRING] — Unique identifier for the bid as assigned by the institution.
+
+Tag 392 (ListName) [STRING] — Descriptive name for list order.
+
+Tag 393 (TotalNumSecurities) [INT] — Total number of securities in list.
+
+Tag 394 (BidType) [INT] — Code to identify the type of bid.
+
+Tag 395 (NumTickets) [INT] — Total number of tickets.
+
+Tag 396 (SideValue1) [AMT] — Useful for aggregation of the buy side.
+
+Tag 397 (SideValue2) [AMT] — Useful for aggregation of the sell side.
+
+Tag 430 (NetGrantedAmount) [AMT] — Net granted amount (for options).
+
+Tag 431 (ListStatusType) [INT] — List status type.
+
+Tag 432 (ExpireDate) [LOCALMKTDATE] — Date of order expiration.
+
+Tag 433 (ListExecInstType) [CHAR] — Instructions for order list execution.
+
+Tag 434 (CxlRejResponseTo) [CHAR] — Indicates the type of request that a Cancel Reject is
+  in response to: 1=OrderCancelRequest, 2=OrderCancelReplaceRequest.
+
+Tag 435 (MultiLegReportingType) [CHAR] — Multi-leg reporting type.
+
+Tag 436 (UnderlyingCouponRate) [PERCENTAGE] — Underlying instrument coupon rate.
+
+Tag 437 (UnderlyingContractMultiplier) [FLOAT] — Underlying instrument contract multiplier.
+
+Tag 438 (ContraTradeQty) [QTY] — Contra trade quantity.
+
+Tag 439 (ContraTradeTime) [UTCTIMESTAMP] — Contra trade time.
+
+Tag 440 (ClearingFirm) [STRING] — Clearing firm identifier.
+
+Tag 441 (ClearingAccount) [STRING] — Account at clearing firm.
+
+
+=======================================================
+SECTION 6 — DATA TYPES
+=======================================================
+
+6.1 Supported Data Types
+
+STRING — Alpha-numeric free format string, case sensitive. Not padded.
+CHAR — Single character value. Enum values use capital letters and numbers.
+INT — Signed 32-bit integer. Negative numbers are marked with a dash (e.g., -9).
+FLOAT — Floating point number.
+PRICE — Special float type used to represent prices.
+QTY — Special float type used to represent quantities.
+AMT — Amount denominated in currency.
+BOOLEAN — Single character: Y=Yes, N=No.
+SEQNUM — Positive integer representing a sequence number.
+NUMINGROUP — Positive integer representing a repeating group count.
+LENGTH — Positive integer representing length in bytes.
+UTCTIMESTAMP — String representing UTC date/time. Format: YYYYMMDD-HH:MM:SS
+LOCALMKTDATE — Local market date string. Format: YYYYMMDD.
+UTCTIMEONLY — UTC time only (no date). Format: HH:MM:SS.
+MONTHYEAR — Month and year. Format: YYYYMM.
+DAYOFMONTH — Day of month value. Between 1 and 31.
+CURRENCY — ISO 4217 currency code (e.g., USD, EUR, GBP, JPY).
+EXCHANGE — Exchange identifier (e.g., NYSE, NASDAQ, LSE, XETRA).
+PERCENTAGE — Percentage value (e.g., 5.5 for 5.5%).
+MULTIPLEVALUESTRING — String field containing one or more space-delimited values.
